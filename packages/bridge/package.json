@@ -1,0 +1,30 @@
+{
+  "name": "@ping-island/bridge",
+  "version": "0.1.0",
+  "description": "Remote bridge server for Ping Island — run on remote machines to relay coding agent hook events via WebSocket",
+  "bin": {
+    "ping-island-bridge": "bin/ping-island-bridge.js",
+    "ping-island-hook": "bin/ping-island-hook.js"
+  },
+  "scripts": {
+    "start": "node bin/ping-island-bridge.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JiangGua/ping-island",
+    "directory": "packages/bridge"
+  },
+  "license": "MIT",
+  "keywords": [
+    "ping-island",
+    "coding-agent",
+    "remote-bridge",
+    "websocket"
+  ]
+}

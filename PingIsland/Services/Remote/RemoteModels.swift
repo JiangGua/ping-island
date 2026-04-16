@@ -120,6 +120,7 @@ struct RemoteEndpoint: Identifiable, Codable, Equatable, Sendable {
     var displayName: String
     var sshTarget: String
     var authMode: RemoteEndpointAuthMode
+    var tunnelURL: String?
     var detectedUsername: String?
     var detectedHostname: String?
     var detectedHomeDirectory: String?
@@ -131,11 +132,14 @@ struct RemoteEndpoint: Identifiable, Codable, Equatable, Sendable {
     var lastConnectedAt: Date?
     var lastBootstrapAt: Date?
 
+    var isTunnel: Bool { tunnelURL != nil }
+
     init(
         id: UUID = UUID(),
         displayName: String,
         sshTarget: String,
         authMode: RemoteEndpointAuthMode = .unknown,
+        tunnelURL: String? = nil,
         detectedUsername: String? = nil,
         detectedHostname: String? = nil,
         detectedHomeDirectory: String? = nil,
@@ -151,6 +155,7 @@ struct RemoteEndpoint: Identifiable, Codable, Equatable, Sendable {
         self.displayName = displayName
         self.sshTarget = sshTarget
         self.authMode = authMode
+        self.tunnelURL = tunnelURL
         self.detectedUsername = detectedUsername
         self.detectedHostname = detectedHostname
         self.detectedHomeDirectory = detectedHomeDirectory
@@ -167,6 +172,9 @@ struct RemoteEndpoint: Identifiable, Codable, Equatable, Sendable {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             return trimmed
+        }
+        if let tunnelURL {
+            return tunnelURL
         }
         return sshTarget
     }

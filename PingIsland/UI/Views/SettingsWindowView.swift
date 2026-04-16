@@ -720,6 +720,7 @@ private struct SettingsPanelContentView: View {
     @State private var pendingHookReinstallProfile: ManagedHookClientProfile?
     @State private var showingCustomHookInstallSheet = false
     @State private var showingRemoteHostSheet = false
+    @State private var showingTunnelSheet = false
     @State private var remotePasswordPromptEndpoint: RemoteEndpoint?
 
     var body: some View {
@@ -796,6 +797,11 @@ private struct SettingsPanelContentView: View {
         .sheet(isPresented: $showingRemoteHostSheet) {
             AddRemoteHostSheet(remoteManager: remoteManager) {
                 showingRemoteHostSheet = false
+            }
+        }
+        .sheet(isPresented: $showingTunnelSheet) {
+            AddTunnelEndpointSheet(remoteManager: remoteManager) {
+                showingTunnelSheet = false
             }
         }
         .sheet(item: $remotePasswordPromptEndpoint) { endpoint in
@@ -1650,6 +1656,19 @@ private struct SettingsPanelContentView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+
+                    Button(action: { showingTunnelSheet = true }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bolt.horizontal")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(appLocalized: "添加端口转发")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundColor(.white.opacity(0.7))
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     Spacer()
                 }
                 .padding(.vertical, 12)
@@ -1662,6 +1681,7 @@ private struct SettingsPanelContentView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text(appLocalized: "添加远程主机后，Island 会通过 SSH 检查环境、安装远程 bridge，并配置 Hooks。")
+                    Text(appLocalized: "若远程主机仅可通过 IDE 端口转发访问，可使用「添加端口转发」通过 WebSocket 连接。")
                     Text(appLocalized: "连接成功后，远程会话会回传到本机显示；如果密码连接失败，需要重新输入密码。")
                 }
                 .font(.system(size: 13, weight: .medium))
@@ -2494,7 +2514,7 @@ private struct RemoteHostManagementLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
-                Image(systemName: "network")
+                Image(systemName: endpoint.isTunnel ? "bolt.horizontal" : "network")
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.white)
                     .frame(width: 34, height: 34)
@@ -2520,7 +2540,13 @@ private struct RemoteHostManagementLine: View {
                             )
                     }
 
-                    if let sshURL = endpoint.sshURL {
+                    if endpoint.isTunnel {
+                        Text(endpoint.tunnelURL ?? "")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.52))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } else if let sshURL = endpoint.sshURL {
                         Link(destination: sshURL) {
                             HStack(spacing: 4) {
                                 Text(endpoint.sshURL?.absoluteString ?? endpoint.sshTarget)
@@ -2586,10 +2612,12 @@ private struct RemoteHostManagementLine: View {
 
     private var detailText: String {
         var parts: [String] = [runtimeState.detail]
-        if let detectedHostname = endpoint.detectedHostname, !detectedHostname.isEmpty {
-            parts.append(detectedHostname)
+        if !endpoint.isTunnel {
+            if let detectedHostname = endpoint.detectedHostname, !detectedHostname.isEmpty {
+                parts.append(detectedHostname)
+            }
+            parts.append(AppLocalization.string(authenticationDetail))
         }
-        parts.append(AppLocalization.string(authenticationDetail))
         if let agentVersion = runtimeState.agentVersion ?? endpoint.agentVersion {
             parts.append("Agent \(agentVersion)")
         }
@@ -2765,6 +2793,113 @@ private struct AddRemoteHostSheet: View {
             endpointID: endpoint.id,
             password: password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : password
         )
+        onDismiss()
+    }
+}
+
+private struct AddTunnelEndpointSheet: View {
+    @ObservedObject var remoteManager: RemoteConnectorManager
+    let onDismiss: () -> Void
+
+    @State private var displayName = ""
+    @State private var tunnelURL = ""
+
+    private var canAdd: Bool {
+        !tunnelURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(appLocalized: "添加端口转发")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(.white)
+
+            VStack(alignment: .leading, spacing: 14) {
+                tunnelField(title: "显示名称（可选）", placeholder: "例如 Dev Container", text: $displayName)
+                tunnelField(title: "WebSocket 地址", placeholder: "ws://localhost:19526", text: $tunnelURL)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(appLocalized: "在远程主机执行 npx @ping-island/bridge 启动 WebSocket 服务，然后通过 IDE 端口转发映射到本机。")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.50))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 12) {
+                Spacer()
+
+                Button(action: onDismiss) {
+                    Text(appLocalized: "取消")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.7))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(.white.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(.white.opacity(0.1), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button(action: addAndConnect) {
+                    Text(appLocalized: "保存并连接")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(canAdd ? .white : .white.opacity(0.4))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(canAdd ? TerminalColors.blue.opacity(0.5) : .white.opacity(0.04))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(canAdd ? TerminalColors.blue.opacity(0.5) : .white.opacity(0.08), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canAdd)
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private func tunnelField(title: String, placeholder: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(appLocalized: title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.white.opacity(0.7))
+
+            TextField("", text: text, prompt: Text(appLocalized: placeholder))
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(.white.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(.white.opacity(0.1), lineWidth: 1)
+                )
+        }
+    }
+
+    private func addAndConnect() {
+        guard canAdd else { return }
+        let endpoint = remoteManager.addTunnelEndpoint(displayName: displayName, tunnelURL: tunnelURL)
+        remoteManager.connect(endpointID: endpoint.id, password: nil)
         onDismiss()
     }
 }

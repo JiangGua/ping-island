@@ -16,7 +16,7 @@ final class RemoteConnectorManager: ObservableObject {
 
     private var eventHandler: (@Sendable (HookEvent) -> Void)?
     private var permissionFailureHandler: (@Sendable (_ sessionId: String, _ toolUseId: String) -> Void)?
-    private var connectors: [UUID: RemoteAttachConnector] = [:]
+    private var connectors: [UUID: any RemoteConnectorProtocol] = [:]
     private var pendingRequests: [String: PendingRemoteRequest] = [:]
     private var ephemeralPasswords: [UUID: String] = [:]
     private var hasStarted = false
@@ -37,7 +37,7 @@ final class RemoteConnectorManager: ObservableObject {
         guard !hasStarted else { return }
         hasStarted = true
 
-        for endpoint in endpoints where endpoint.authMode == .publicKey {
+        for endpoint in endpoints where endpoint.authMode == .publicKey || endpoint.isTunnel {
             connect(endpointID: endpoint.id, password: nil, forceBootstrap: false)
         }
     }
@@ -63,6 +63,19 @@ final class RemoteConnectorManager: ObservableObject {
         return endpoint
     }
 
+    @discardableResult
+    func addTunnelEndpoint(displayName: String, tunnelURL: String) -> RemoteEndpoint {
+        let endpoint = RemoteEndpoint(
+            displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+            sshTarget: "",
+            tunnelURL: tunnelURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        endpoints.append(endpoint)
+        persistEndpoints()
+        runtimeStates[endpoint.id] = RemoteEndpointRuntimeState()
+        return endpoint
+    }
+
     func removeEndpoint(id: UUID) {
         disconnect(endpointID: id)
         endpoints.removeAll { $0.id == id }
@@ -77,6 +90,11 @@ final class RemoteConnectorManager: ObservableObject {
 
     func connect(endpointID: UUID, password: String?, forceBootstrap: Bool = false) {
         guard let endpoint = endpoint(for: endpointID) else { return }
+
+        if endpoint.isTunnel {
+            connectTunnel(endpointID: endpointID)
+            return
+        }
 
         let trimmedPassword = password?.trimmingCharacters(in: .whitespacesAndNewlines)
         let requestedPassword = trimmedPassword?.isEmpty == false ? trimmedPassword : nil
@@ -201,6 +219,58 @@ final class RemoteConnectorManager: ObservableObject {
                         )
                     )
                 }
+            }
+        }
+    }
+
+    private func connectTunnel(endpointID: UUID) {
+        guard let endpoint = endpoint(for: endpointID),
+              let tunnelURL = endpoint.tunnelURL,
+              let url = URL(string: tunnelURL) else { return }
+
+        logger.notice(
+            "Tunnel connect requested endpoint=\(endpoint.id.uuidString, privacy: .public) url=\(tunnelURL, privacy: .public)"
+        )
+
+        connectors.removeValue(forKey: endpointID)?.stop()
+        setState(for: endpointID, phase: .connecting, detail: "正在连接 WebSocket 通道…")
+
+        let connector = RemoteWebSocketConnector(
+            url: url,
+            onMessage: { [weak self] message in
+                await self?.handle(message: message, endpointID: endpointID)
+            },
+            onDisconnect: { [weak self] error in
+                guard let manager = self else { return }
+                Task { @MainActor in
+                    manager.handleDisconnect(endpointID: endpointID, error: error)
+                }
+            }
+        )
+
+        Task {
+            do {
+                try await connector.start()
+                connectors[endpointID] = connector
+                setState(
+                    for: endpointID,
+                    phase: .connected,
+                    detail: "WebSocket 通道已连接",
+                    agentVersion: endpoint.agentVersion
+                )
+                logger.notice(
+                    "Tunnel connected endpoint=\(endpoint.id.uuidString, privacy: .public) url=\(tunnelURL, privacy: .public)"
+                )
+            } catch {
+                logger.error(
+                    "Tunnel connect failed endpoint=\(endpoint.id.uuidString, privacy: .public) url=\(tunnelURL, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                )
+                setState(
+                    for: endpointID,
+                    phase: .failed,
+                    detail: "WebSocket 连接失败",
+                    lastError: error.localizedDescription
+                )
             }
         }
     }
@@ -430,15 +500,16 @@ final class RemoteConnectorManager: ObservableObject {
 
     private func handleDisconnect(endpointID: UUID, error: Error?) {
         connectors.removeValue(forKey: endpointID)
+        let ep = endpoint(for: endpointID)
         logger.error(
-            "Remote attach disconnected endpoint=\(endpointID.uuidString, privacy: .public) error=\(error?.localizedDescription ?? "none", privacy: .public)"
+            "Remote connector disconnected endpoint=\(endpointID.uuidString, privacy: .public) tunnel=\(ep?.isTunnel ?? false, privacy: .public) error=\(error?.localizedDescription ?? "none", privacy: .public)"
         )
         setState(
             for: endpointID,
             phase: .degraded,
-            detail: "远程转发已断开",
+            detail: ep?.isTunnel == true ? "WebSocket 通道已断开" : "远程转发已断开",
             lastError: error?.localizedDescription,
-            requiresPassword: endpoint(for: endpointID)?.authMode == .passwordSession
+            requiresPassword: ep?.isTunnel == true ? false : ep?.authMode == .passwordSession
         )
     }
 
@@ -1099,7 +1170,17 @@ private enum RemoteConnectorError: LocalizedError {
     }
 }
 
-private final class RemoteAttachConnector {
+private protocol RemoteConnectorProtocol: AnyObject {
+    func stop()
+    func sendDecision(
+        requestID: UUID,
+        decision: String,
+        reason: String?,
+        updatedInput: [String: RemoteJSONValue]?
+    ) async throws
+}
+
+private final class RemoteAttachConnector: RemoteConnectorProtocol {
     nonisolated private static let logger = Logger(subsystem: "com.wudanwu.pingisland", category: "Remote")
 
     private let endpoint: RemoteEndpoint
@@ -1260,6 +1341,105 @@ private final class RemoteAttachConnector {
 
     private func shellQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+    }
+}
+
+private final class RemoteWebSocketConnector: RemoteConnectorProtocol {
+    nonisolated private static let logger = Logger(subsystem: "com.wudanwu.pingisland", category: "RemoteWS")
+
+    private let url: URL
+    private let onMessage: @Sendable (RemoteInboundMessage) async -> Void
+    private let onDisconnect: @Sendable (Error?) -> Void
+
+    private var session: URLSession?
+    private var task: URLSessionWebSocketTask?
+    private var isStopped = false
+
+    init(
+        url: URL,
+        onMessage: @escaping @Sendable (RemoteInboundMessage) async -> Void,
+        onDisconnect: @escaping @Sendable (Error?) -> Void
+    ) {
+        self.url = url
+        self.onMessage = onMessage
+        self.onDisconnect = onDisconnect
+    }
+
+    func start() async throws {
+        let session = URLSession(configuration: .default)
+        self.session = session
+        let task = session.webSocketTask(with: url)
+        self.task = task
+        task.resume()
+        receiveLoop()
+    }
+
+    func stop() {
+        isStopped = true
+        task?.cancel(with: .goingAway, reason: nil)
+        session?.invalidateAndCancel()
+        task = nil
+        session = nil
+    }
+
+    func sendDecision(
+        requestID: UUID,
+        decision: String,
+        reason: String?,
+        updatedInput: [String: RemoteJSONValue]?
+    ) async throws {
+        let message = RemoteDecisionMessage(
+            requestID: requestID,
+            decision: decision,
+            reason: reason,
+            updatedInput: updatedInput
+        )
+        let data = try JSONEncoder().encode(message)
+        guard let json = String(data: data, encoding: .utf8) else { return }
+        try await task?.send(.string(json))
+    }
+
+    private func receiveLoop() {
+        task?.receive { [weak self] result in
+            guard let self, !self.isStopped else { return }
+            switch result {
+            case .success(let message):
+                switch message {
+                case .string(let text):
+                    guard let data = text.data(using: .utf8) else {
+                        self.receiveLoop()
+                        return
+                    }
+                    do {
+                        let decoded = try JSONDecoder().decode(RemoteInboundMessage.self, from: data)
+                        Task { await self.onMessage(decoded) }
+                    } catch {
+                        Self.logger.error(
+                            "WebSocket decode failed url=\(self.url.absoluteString, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                        )
+                    }
+                    self.receiveLoop()
+                case .data(let data):
+                    do {
+                        let decoded = try JSONDecoder().decode(RemoteInboundMessage.self, from: data)
+                        Task { await self.onMessage(decoded) }
+                    } catch {
+                        Self.logger.error(
+                            "WebSocket binary decode failed url=\(self.url.absoluteString, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                        )
+                    }
+                    self.receiveLoop()
+                @unknown default:
+                    self.receiveLoop()
+                }
+            case .failure(let error):
+                guard !self.isStopped else { return }
+                Self.logger.error(
+                    "WebSocket connection error url=\(self.url.absoluteString, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                )
+                self.onDisconnect(error)
+            }
+        }
     }
 }
 
