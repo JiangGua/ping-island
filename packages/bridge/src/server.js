@@ -322,10 +322,13 @@ function buildStatusPage(status, port) {
   <h2>Setup</h2>
   <div class="card">
     <div class="step">
-      <span class="step-num">1</span> <strong>Configure hooks</strong> &mdash; auto-setup or manual
+      <span class="step-num">1</span> <strong>Configure agent hooks</strong>
       <pre>npx @ping-island/bridge --setup-only${port !== 19526 ? ' --port ' + port : ''}</pre>
       <div style="color:#8b949e; font-size:0.8rem; margin-top:0.4rem;">
-        Auto-detects installed agent CLIs and writes hook entries that forward events to this bridge.
+        Auto-detects installed agent CLIs (Claude Code, Codex, Qwen Code &hellip;), installs a hook script to
+        <code>~/.ping-island/bin/</code>, and writes hook entries into each CLI&rsquo;s settings JSON so that
+        every agent event is forwarded to <code>http://127.0.0.1:${port}/hook</code>.<br>
+        Running the bridge without <code>--setup-only</code> does the same setup <em>and</em> starts the server.
       </div>
     </div>
     <div class="step">
@@ -342,44 +345,42 @@ function buildStatusPage(status, port) {
     </div>
   </div>
 
-  <h2>Manual Hook Configuration</h2>
+  <h2>How It Works</h2>
   <div class="card">
-    <p style="margin-bottom:0.75rem; font-size:0.85rem;">
-      Agent CLI hooks pipe JSON on <code>stdin</code>. The simplest way to forward them is to POST directly to the bridge:
+    <pre style="background:none; border:none; padding:0; color:#8b949e;">Agent CLI  &xrarr;  hook script  &xrarr;  HTTP POST /hook  &xrarr;  Bridge  &xrarr;  WebSocket  &xrarr;  Ping Island app
+                (stdin/stdout)     (127.0.0.1:${port})                          (port-forward)</pre>
+    <div style="color:#8b949e; font-size:0.8rem; margin-top:0.75rem;">
+      The hook script reads agent event JSON from <code>stdin</code>, enriches it with session/tool metadata,
+      and POSTs to this bridge. For blocking events (<code>PermissionRequest</code>), the bridge holds the
+      HTTP connection open until a decision arrives from the Ping Island app, then pipes it back via <code>stdout</code>.
+    </div>
+  </div>
+
+  <h2>Minimal / Manual Hook</h2>
+  <div class="card">
+    <p style="margin-bottom:0.5rem; font-size:0.85rem;">
+      If auto-setup didn&rsquo;t detect your CLI, you can forward hook events with a one-liner <code>curl</code>:
     </p>
-    <pre>curl -sS -X POST http://127.0.0.1:${port}/hook \\
-  -H 'Content-Type: application/json' -d @-</pre>
+    <pre>curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-</pre>
     <div style="color:#8b949e; font-size:0.8rem; margin-top:0.6rem; margin-bottom:0.75rem;">
-      Add this as a <code>command</code> hook in your agent&rsquo;s settings. Example for Claude Code
-      (<code>~/.claude/settings.json</code>):
+      Add it as a <code>command</code> hook in your agent&rsquo;s settings. Example (<code>~/.claude/settings.json</code>):
     </div>
     <pre>{
   "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [{ "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [{ "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }]
-      }
-    ],
-    "Notification": [
-      {
-        "matcher": "*",
-        "hooks": [{ "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }]
-      }
-    ]
+    "PreToolUse": [{ "matcher": "*", "hooks": [
+      { "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }
+    ]}],
+    "PostToolUse": [{ "matcher": "*", "hooks": [
+      { "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }
+    ]}],
+    "Notification": [{ "matcher": "*", "hooks": [
+      { "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }
+    ]}]
   }
 }</pre>
     <div style="color:#8b949e; font-size:0.8rem; margin-top:0.5rem;">
-      All supported events: <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>,
-      <code>Notification</code>, <code>Stop</code>, <code>PreCompact</code>, <code>PermissionRequest</code>,
-      <code>SessionStart</code>, <code>SessionEnd</code>.<br>
-      For richer payload mapping and bidirectional decisions (approve/deny), use <code>npx @ping-island/bridge --setup-only</code> instead, which installs a dedicated hook script.
+      This forwards raw stdin only &mdash; no payload enrichment or bidirectional decisions.
+      For full functionality, prefer <code>npx @ping-island/bridge --setup-only</code>.
     </div>
   </div>
 
