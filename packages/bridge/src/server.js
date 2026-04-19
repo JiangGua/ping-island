@@ -319,74 +319,67 @@ function buildStatusPage(status, port) {
     </table>
   </div>
 
-  <h2>Setup Instructions</h2>
+  <h2>Setup</h2>
   <div class="card">
     <div class="step">
-      <span class="step-num">1</span> <strong>Install hooks</strong> (auto or manual)
-      <pre>npx @ping-island/bridge --setup-only</pre>
+      <span class="step-num">1</span> <strong>Configure hooks</strong> &mdash; auto-setup or manual
+      <pre>npx @ping-island/bridge --setup-only${port !== 19526 ? ' --port ' + port : ''}</pre>
       <div style="color:#8b949e; font-size:0.8rem; margin-top:0.4rem;">
-        This detects your installed agent CLIs and configures their hooks to send events to the bridge.
-        Add <code>--port ${port}</code> if using a non-default port.
+        Auto-detects installed agent CLIs and writes hook entries that forward events to this bridge.
       </div>
     </div>
     <div class="step">
-      <span class="step-num">2</span> <strong>Set up port forwarding</strong>
+      <span class="step-num">2</span> <strong>Port-forward this port to your Mac</strong>
       <div style="color:#8b949e; font-size:0.8rem; margin-top:0.4rem;">
-        In your IDE, forward remote port <code>${port}</code> to local port <code>${port}</code>.
+        In your IDE (VS Code / Cursor / Windsurf &hellip;): forward remote <code>${port}</code> &rarr; local <code>${port}</code>.
       </div>
     </div>
     <div class="step">
       <span class="step-num">3</span> <strong>Connect Ping Island</strong>
       <div style="color:#8b949e; font-size:0.8rem; margin-top:0.4rem;">
-        In the Ping Island app: Settings &gt; Remote &gt; Add Port Forward &gt; <code>ws://localhost:${port}</code>
+        Ping Island app &gt; Settings &gt; Remote &gt; Add Port Forward &gt; <code>ws://localhost:${port}</code>
       </div>
     </div>
   </div>
 
   <h2>Manual Hook Configuration</h2>
   <div class="card">
-    <p style="margin-bottom:0.75rem; font-size:0.85rem;">If auto-setup didn't detect your CLI, add this to your agent's hooks config:</p>
+    <p style="margin-bottom:0.75rem; font-size:0.85rem;">
+      Agent CLI hooks pipe JSON on <code>stdin</code>. The simplest way to forward them is to POST directly to the bridge:
+    </p>
+    <pre>curl -sS -X POST http://127.0.0.1:${port}/hook \\
+  -H 'Content-Type: application/json' -d @-</pre>
+    <div style="color:#8b949e; font-size:0.8rem; margin-top:0.6rem; margin-bottom:0.75rem;">
+      Add this as a <code>command</code> hook in your agent&rsquo;s settings. Example for Claude Code
+      (<code>~/.claude/settings.json</code>):
+    </div>
     <pre>{
   "hooks": {
     "PreToolUse": [
       {
         "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.ping-island/bin/ping-island-hook --source claude"
-          }
-        ]
+        "hooks": [{ "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }]
       }
     ],
     "PostToolUse": [
       {
         "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.ping-island/bin/ping-island-hook --source claude"
-          }
-        ]
+        "hooks": [{ "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }]
       }
     ],
     "Notification": [
       {
         "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.ping-island/bin/ping-island-hook --source claude"
-          }
-        ]
+        "hooks": [{ "type": "command", "command": "curl -sS -X POST http://127.0.0.1:${port}/hook -H Content-Type:application/json -d @-" }]
       }
     ]
   }
 }</pre>
     <div style="color:#8b949e; font-size:0.8rem; margin-top:0.5rem;">
-      See all supported events: <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>,
+      All supported events: <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>,
       <code>Notification</code>, <code>Stop</code>, <code>PreCompact</code>, <code>PermissionRequest</code>,
-      <code>SessionStart</code>, <code>SessionEnd</code>.
+      <code>SessionStart</code>, <code>SessionEnd</code>.<br>
+      For richer payload mapping and bidirectional decisions (approve/deny), use <code>npx @ping-island/bridge --setup-only</code> instead, which installs a dedicated hook script.
     </div>
   </div>
 
