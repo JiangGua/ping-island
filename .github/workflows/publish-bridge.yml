@@ -1,0 +1,58 @@
+name: Publish Bridge
+
+on:
+  push:
+    tags:
+      - "bridge-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to publish, e.g. bridge-v0.2.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-bridge-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish @ping-island/bridge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Verify tag matches package version
+        working-directory: packages/bridge
+        run: |
+          TAG="${GITHUB_REF_NAME:-${{ inputs.tag }}}"
+          TAG_VERSION="${TAG#bridge-v}"
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match package.json version ($PKG_VERSION)"
+            exit 1
+          fi
+          echo "Publishing @ping-island/bridge@$PKG_VERSION"
+
+      - name: Install dependencies
+        working-directory: packages/bridge
+        run: npm install
+
+      - name: Publish to npm
+        working-directory: packages/bridge
+        run: npm publish --access public --provenance
