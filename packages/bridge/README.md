@@ -5,7 +5,13 @@ WebSocket bridge for [Ping Island](https://github.com/JiangGua/ping-island) — 
 ## Quick Start
 
 ```bash
+# If published to npm:
 npx @ping-island/bridge
+
+# Or from a local clone:
+cd ping-island/packages/bridge
+npm install
+node bin/ping-island-bridge.js
 ```
 
 This will:
