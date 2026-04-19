@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Remote bridge server for Ping Island — run on remote machines to relay coding agent hook events via WebSocket",
   "bin": {
+    "bridge": "bin/ping-island-bridge.js",
     "ping-island-bridge": "bin/ping-island-bridge.js",
     "ping-island-hook": "bin/ping-island-hook.js"
   },
