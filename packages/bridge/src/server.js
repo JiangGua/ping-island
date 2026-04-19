@@ -150,6 +150,7 @@ function createServer(port) {
 
   function enqueue(message) {
     if (wsClient && wsClient.readyState === wsClient.OPEN) {
+      console.log('[ws] Sending message to Ping Island:', message.substring(0, 120));
       wsClient.send(message);
     } else {
       messageQueue.push(message);

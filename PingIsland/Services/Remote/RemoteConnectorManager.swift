@@ -19,6 +19,7 @@ final class RemoteConnectorManager: ObservableObject {
     private var connectors: [UUID: any RemoteConnectorProtocol] = [:]
     private var pendingRequests: [String: PendingRemoteRequest] = [:]
     private var ephemeralPasswords: [UUID: String] = [:]
+    private var tunnelReconnectTasks: [UUID: Task<Void, Never>] = [:]
     private var hasStarted = false
     private let assetResolver = RemoteBridgeAssetResolver()
     private let credentialStore = RemoteEndpointCredentialStore()
@@ -276,6 +277,7 @@ final class RemoteConnectorManager: ObservableObject {
     }
 
     func disconnect(endpointID: UUID) {
+        tunnelReconnectTasks.removeValue(forKey: endpointID)?.cancel()
         connectors.removeValue(forKey: endpointID)?.stop()
         pendingRequests = pendingRequests.filter { _, request in
             request.endpointID != endpointID
@@ -507,10 +509,28 @@ final class RemoteConnectorManager: ObservableObject {
         setState(
             for: endpointID,
             phase: .degraded,
-            detail: ep?.isTunnel == true ? "WebSocket 通道已断开" : "远程转发已断开",
+            detail: ep?.isTunnel == true ? "WebSocket 通道已断开，正在重连…" : "远程转发已断开",
             lastError: error?.localizedDescription,
             requiresPassword: ep?.isTunnel == true ? false : ep?.authMode == .passwordSession
         )
+
+        // Auto-reconnect for tunnel endpoints
+        if ep?.isTunnel == true {
+            scheduleTunnelReconnect(endpointID: endpointID)
+        }
+    }
+
+    private func scheduleTunnelReconnect(endpointID: UUID, delay: TimeInterval = 3) {
+        tunnelReconnectTasks[endpointID]?.cancel()
+        tunnelReconnectTasks[endpointID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            guard let self else { return }
+            guard let state = self.runtimeStates[endpointID], state.phase == .degraded else { return }
+            guard self.endpoint(for: endpointID)?.isTunnel == true else { return }
+            self.logger.notice("Tunnel auto-reconnect endpoint=\(endpointID.uuidString, privacy: .public)")
+            self.connectTunnel(endpointID: endpointID)
+        }
     }
 
     private func applyProbe(_ probe: RemoteHostProbe, to endpointID: UUID, passwordWasUsed: Bool) {

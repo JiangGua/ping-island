@@ -1657,6 +1657,11 @@ private struct SettingsPanelContentView: View {
                     }
                     .buttonStyle(.plain)
 
+                    RoundedRectangle(cornerRadius: 0.5)
+                        .fill(Color.white.opacity(0.25))
+                        .frame(width: 1, height: 14)
+                        .padding(.horizontal, 6)
+
                     Button(action: { showingTunnelSheet = true }) {
                         HStack(spacing: 6) {
                             Image(systemName: "bolt.horizontal")
