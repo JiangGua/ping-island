@@ -70,6 +70,7 @@ Ping Island focuses on the moments that actually interrupt coding flow, then kee
 - **Claude Code auto-approve** - Turn on per-session auto-approval when you want Claude Code to stop pausing on every permission request.
 - **One-click return** - Jump back to the right iTerm2, Ghostty, Terminal.app, tmux pane, or IDE window.
 - **SSH terminal support** - Bootstrap a remote PingIslandBridge over SSH, rewrite the remote Claude-compatible hooks to point back at your Mac, and keep remote terminal activity visible in the same local Island UI.
+- **Port-forward tunnel support** - For machines that can only be reached through an IDE connection (not standard SSH), run `npx @ping-island/bridge` on the remote side, set up IDE port forwarding, and connect Ping Island via WebSocket. The tunnel auto-reconnects when the connection drops.
 - **Multi-agent coverage** - Track Claude Code, Codex, Gemini CLI, Hermes Agent, Qwen Code, OpenClaw, OpenCode, Cursor, Qoder, CodeBuddy, WorkBuddy, GitHub Copilot, and other compatible sessions in one place.
 - **OpenClaw gateway support** - Follow OpenClaw sessions from managed internal hooks, then refill the conversation from OpenClaw's local session transcripts so the Island UI can show the actual back-and-forth instead of a single inbound message.
 - **Codex hook + app-server sync** - Support Codex CLI hooks, live app-server threads, and rollout parsing fallback when needed.
@@ -270,7 +271,39 @@ Implementation details worth knowing:
 - Qwen Code hooks are installed into `~/.qwen/settings.json`; the bridge follows the official event names and uses `Stop` / `SessionEnd` / `Notification` messages to surface popup-ready summaries in Island.
 - OpenCode is wired through a generated plugin file under `~/.config/opencode/plugins/`.
 - Remote SSH hosts can bootstrap `PingIslandBridge`, rewrite remote Claude-compatible hooks to target that bridge, and forward remote events back into the local Ping Island UI.
+- Remote hosts accessible only via IDE connections (not SSH) can use the `@ping-island/bridge` npm package as a WebSocket tunnel instead; see [Port-Forward Tunnel](#port-forward-tunnel) below.
 - Focus routing spans iTerm2, Ghostty, Terminal.app, tmux, and VS Code-compatible IDE extensions.
+
+<a id="port-forward-tunnel"></a>
+## Port-Forward Tunnel
+
+If your remote machine can only be accessed through an IDE connection (e.g. VS Code Remote, Cursor, CodeBuddy) rather than standard SSH, you can use the `@ping-island/bridge` npm package to bridge events over a WebSocket tunnel.
+
+### 1. Start the bridge on the remote machine
+
+```bash
+npx @ping-island/bridge
+```
+
+This starts an HTTP + WebSocket server on port **19526** (configurable with `--port`), automatically detects installed agent CLIs (Claude Code, Codex, Qwen Code, Qoder, etc.), and configures their hooks to send events to the bridge.
+
+Options:
+- `--port <number>` - Listen on a custom port (default: 19526)
+- `--no-setup` - Skip automatic hook configuration
+- `--setup-only` - Only configure hooks, don't start the server
+
+### 2. Set up IDE port forwarding
+
+Forward port **19526** from the remote machine to your local machine. In VS Code / Cursor / CodeBuddy, open the **Ports** panel and add a forwarded port for `19526`.
+
+### 3. Add the tunnel in Ping Island
+
+1. Open **Settings** > **Remote**.
+2. Click **Add Port Forward** (添加端口转发).
+3. Enter the WebSocket URL: `ws://localhost:19526` (adjust the port if you used a custom one).
+4. Click **Save & Connect**.
+
+The tunnel will auto-reconnect if the connection drops (e.g. when the bridge restarts).
 
 ## Requirements
 

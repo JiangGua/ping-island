@@ -78,6 +78,7 @@ Ping Island 关注的，是那些真正会打断编码节奏的时刻，并把�
 - **原地处理** - 直接在刘海界面里批准工具调用、拒绝请求、回答追问。
 - **一键跳回现场** - 快速回到对应的 iTerm2、Ghostty、Terminal.app、tmux pane 或 IDE 窗口。
 - **SSH 终端支持** - 可以通过 SSH 自动引导远程 PingIslandBridge，把远程 Claude 兼容 hooks 重写到桥接入口，并把远程终端里的事件统一回流到你本机的 Island 界面。
+- **端口转发隧道** - 对于只能通过 IDE 连接（非标准 SSH）访问的远程主机，在远程端执行 `npx @ping-island/bridge` 启动 WebSocket 服务，配合 IDE 端口转发，即可让 Ping Island 通过 WebSocket 通道接收事件。断线后自动重连。
 - **多 Agent 统一收口** - 在一个菜单栏入口里持续跟踪 Claude Code、Codex、Gemini CLI、Hermes Agent、Qwen Code、OpenClaw、OpenCode、Cursor、Qoder、CodeBuddy、WorkBuddy、GitHub Copilot 等兼容会话。
 - **OpenClaw Gateway 支持** - 先通过 OpenClaw internal hooks 快速拿到会话事件，再从本地 session transcript 回填完整对话，让 Island 不只显示单条入站消息。
 - **Codex hooks + app-server** - 同时支持 Codex CLI hooks、实时 app-server 线程同步，以及 rollout 解析兜底。
@@ -278,7 +279,39 @@ Claude / Codex / Gemini CLI / OpenCode / Cursor / Qoder / CodeBuddy / WorkBuddy 
 - Qwen Code hooks 会安装到 `~/.qwen/settings.json`，桥接层沿用官方事件名，并把 `Stop` / `SessionEnd` / `Notification` 的消息内容转成 Island 可直接展示的提示与弹窗文案。
 - OpenCode 使用生成到 `~/.config/opencode/plugins/` 下的插件文件接入。
 - 远程 SSH 主机可以自动引导 `PingIslandBridge`，重写远程 Claude 兼容 hooks 指向桥接入口，并把远程事件回流到本机 Ping Island。
+- 无法通过标准 SSH 连接的远程主机（只能通过 IDE 连接），可以使用 `@ping-island/bridge` npm 包走 WebSocket 隧道代替；详见下方[端口转发隧道](#port-forward-tunnel)。
 - 聚焦路由覆盖 iTerm2、Ghostty、Terminal.app、tmux 和 VS Code 兼容 IDE 扩展。
+
+<a id="port-forward-tunnel"></a>
+## 端口转发隧道
+
+如果你的远程主机只能通过 IDE 连接（如 VS Code Remote、Cursor、CodeBuddy）访问，无法直接 SSH，可以使用 `@ping-island/bridge` npm 包通过 WebSocket 隧道桥接事件。
+
+### 1. 在远程主机启动 bridge
+
+```bash
+npx @ping-island/bridge
+```
+
+这会在 **19526** 端口（可通过 `--port` 自定义）启动一个 HTTP + WebSocket 服务器，自动检测已安装的 Agent CLI（Claude Code、Codex、Qwen Code、Qoder 等）并配置它们的 hooks 指向 bridge。
+
+可选参数：
+- `--port <端口号>` - 指定监听端口（默认 19526）
+- `--no-setup` - 跳过自动 hook 配置
+- `--setup-only` - 只配置 hooks，不启动服务器
+
+### 2. 配置 IDE 端口转发
+
+将远程主机的 **19526** 端口转发到本机。在 VS Code / Cursor / CodeBuddy 中，打开 **Ports** 面板，添加 `19526` 端口转发。
+
+### 3. 在 Ping Island 中添加隧道
+
+1. 打开 **设置** > **远程**。
+2. 点击 **添加端口转发**。
+3. 输入 WebSocket 地址：`ws://localhost:19526`（如果用了自定义端口请相应修改）。
+4. 点击 **保存并连接**。
+
+连接断开后会自动重连（例如 bridge 重启时）。
 
 ## 系统要求
 
