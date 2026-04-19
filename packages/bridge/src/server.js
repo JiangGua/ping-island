@@ -3,6 +3,7 @@
 const http = require('http');
 const os = require('os');
 const { WebSocketServer } = require('ws');
+const { PROFILES } = require('./profiles');
 
 const VERSION = require('../package.json').version;
 const MAX_QUEUE = 128;
@@ -11,6 +12,9 @@ const DECISION_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 /**
  * HTTP + WebSocket server.
  *
+ * - HTTP GET /: status page (HTML)
+ * - HTTP GET /status: status info (JSON)
+ * - HTTP GET /health: health check
  * - HTTP POST /hook: receives hook events from the hook script
  * - WebSocket: persistent connection from local Ping Island app
  */
@@ -21,8 +25,45 @@ function createServer(port) {
   const messageQueue = [];
   /** @type {Map<string, { resolve: Function, timer: NodeJS.Timeout, eventType: string, source: string }>} */
   const pendingRequests = new Map();
+  const startedAt = Date.now();
+
+  function getStatus() {
+    const uptimeMs = Date.now() - startedAt;
+    const uptimeSec = Math.floor(uptimeMs / 1000);
+    const hours = Math.floor(uptimeSec / 3600);
+    const minutes = Math.floor((uptimeSec % 3600) / 60);
+    const seconds = uptimeSec % 60;
+    const uptimeStr = hours > 0
+      ? `${hours}h ${minutes}m ${seconds}s`
+      : minutes > 0
+        ? `${minutes}m ${seconds}s`
+        : `${seconds}s`;
+
+    return {
+      version: VERSION,
+      hostname: os.hostname(),
+      port,
+      uptime: uptimeStr,
+      uptimeMs,
+      wsConnected: !!(wsClient && wsClient.readyState === wsClient.OPEN),
+      queuedMessages: messageQueue.length,
+      pendingDecisions: pendingRequests.size,
+    };
+  }
 
   const httpServer = http.createServer((req, res) => {
+    if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(buildStatusPage(getStatus(), port));
+      return;
+    }
+
+    if (req.method === 'GET' && req.url === '/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(getStatus()));
+      return;
+    }
+
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ status: 'ok', version: VERSION }));
@@ -179,6 +220,181 @@ function createServer(port) {
       }
     },
   };
+}
+
+function buildStatusPage(status, port) {
+  const profiles = PROFILES.map((p) => {
+    const events = [...new Set(p.events.map((e) => e.name))];
+    return { id: p.id, configPath: `~/${p.configPath}`, events };
+  });
+
+  const wsIndicator = status.wsConnected
+    ? '<span class="dot green"></span> Connected'
+    : '<span class="dot red"></span> Disconnected';
+
+  const profileRows = profiles.map((p) =>
+    `<tr>
+      <td><code>${p.id}</code></td>
+      <td><code>${p.configPath}</code></td>
+      <td>${p.events.length} events</td>
+    </tr>`
+  ).join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ping Island Bridge</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, sans-serif;
+    background: #0d1117; color: #c9d1d9;
+    padding: 2rem; max-width: 720px; margin: 0 auto;
+    line-height: 1.6;
+  }
+  h1 { color: #58a6ff; font-size: 1.5rem; margin-bottom: 0.25rem; }
+  .subtitle { color: #8b949e; font-size: 0.85rem; margin-bottom: 2rem; }
+  h2 { color: #c9d1d9; font-size: 1.1rem; margin: 1.5rem 0 0.75rem; border-bottom: 1px solid #21262d; padding-bottom: 0.4rem; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  .stat-label { color: #8b949e; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat-value { font-size: 1rem; font-weight: 500; margin-top: 0.15rem; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; position: relative; top: -1px; }
+  .green { background: #3fb950; box-shadow: 0 0 6px #3fb95066; }
+  .red { background: #f85149; box-shadow: 0 0 6px #f8514966; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th { text-align: left; color: #8b949e; font-weight: 500; padding: 0.4rem 0.6rem; border-bottom: 1px solid #30363d; }
+  td { padding: 0.4rem 0.6rem; border-bottom: 1px solid #21262d; }
+  code { background: #1c2128; padding: 0.15em 0.4em; border-radius: 3px; font-size: 0.85em; }
+  pre { background: #1c2128; border: 1px solid #30363d; border-radius: 6px; padding: 1rem; overflow-x: auto; font-size: 0.82rem; line-height: 1.5; }
+  .step { margin-bottom: 1rem; }
+  .step-num { display: inline-block; background: #58a6ff; color: #0d1117; width: 22px; height: 22px; border-radius: 50%; text-align: center; font-size: 0.75rem; font-weight: 700; line-height: 22px; margin-right: 0.5rem; }
+  a { color: #58a6ff; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .footer { margin-top: 2rem; color: #484f58; font-size: 0.75rem; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>Ping Island Bridge</h1>
+  <div class="subtitle">v${status.version} &middot; ${status.hostname} &middot; uptime ${status.uptime}</div>
+
+  <h2>Status</h2>
+  <div class="card grid">
+    <div>
+      <div class="stat-label">Bridge Server</div>
+      <div class="stat-value"><span class="dot green"></span> Running on :${port}</div>
+    </div>
+    <div>
+      <div class="stat-label">Ping Island App</div>
+      <div class="stat-value">${wsIndicator}</div>
+    </div>
+    <div>
+      <div class="stat-label">Queued Messages</div>
+      <div class="stat-value">${status.queuedMessages}</div>
+    </div>
+    <div>
+      <div class="stat-label">Pending Decisions</div>
+      <div class="stat-value">${status.pendingDecisions}</div>
+    </div>
+  </div>
+
+  <h2>API Endpoints</h2>
+  <div class="card">
+    <table>
+      <tr><td><code>GET /</code></td><td>This status page</td></tr>
+      <tr><td><code>GET /health</code></td><td>Health check (JSON)</td></tr>
+      <tr><td><code>GET /status</code></td><td>Status info (JSON)</td></tr>
+      <tr><td><code>POST /hook</code></td><td>Hook event receiver</td></tr>
+      <tr><td><code>WebSocket /</code></td><td>Ping Island app connection</td></tr>
+    </table>
+  </div>
+
+  <h2>Supported Agent CLIs</h2>
+  <div class="card">
+    <table>
+      <tr><th>Profile</th><th>Config Path</th><th>Events</th></tr>
+      ${profileRows}
+    </table>
+  </div>
+
+  <h2>Setup Instructions</h2>
+  <div class="card">
+    <div class="step">
+      <span class="step-num">1</span> <strong>Install hooks</strong> (auto or manual)
+      <pre>npx @ping-island/bridge --setup-only</pre>
+      <div style="color:#8b949e; font-size:0.8rem; margin-top:0.4rem;">
+        This detects your installed agent CLIs and configures their hooks to send events to the bridge.
+        Add <code>--port ${port}</code> if using a non-default port.
+      </div>
+    </div>
+    <div class="step">
+      <span class="step-num">2</span> <strong>Set up port forwarding</strong>
+      <div style="color:#8b949e; font-size:0.8rem; margin-top:0.4rem;">
+        In your IDE, forward remote port <code>${port}</code> to local port <code>${port}</code>.
+      </div>
+    </div>
+    <div class="step">
+      <span class="step-num">3</span> <strong>Connect Ping Island</strong>
+      <div style="color:#8b949e; font-size:0.8rem; margin-top:0.4rem;">
+        In the Ping Island app: Settings &gt; Remote &gt; Add Port Forward &gt; <code>ws://localhost:${port}</code>
+      </div>
+    </div>
+  </div>
+
+  <h2>Manual Hook Configuration</h2>
+  <div class="card">
+    <p style="margin-bottom:0.75rem; font-size:0.85rem;">If auto-setup didn't detect your CLI, add this to your agent's hooks config:</p>
+    <pre>{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.ping-island/bin/ping-island-hook --source claude"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.ping-island/bin/ping-island-hook --source claude"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.ping-island/bin/ping-island-hook --source claude"
+          }
+        ]
+      }
+    ]
+  }
+}</pre>
+    <div style="color:#8b949e; font-size:0.8rem; margin-top:0.5rem;">
+      See all supported events: <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>,
+      <code>Notification</code>, <code>Stop</code>, <code>PreCompact</code>, <code>PermissionRequest</code>,
+      <code>SessionStart</code>, <code>SessionEnd</code>.
+    </div>
+  </div>
+
+  <div class="footer">
+    <a href="https://github.com/JiangGua/ping-island">Ping Island</a> &middot; Apache 2.0
+  </div>
+</body>
+</html>`;
 }
 
 module.exports = { createServer };
